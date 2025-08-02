@@ -1,0 +1,22 @@
+# Common models (editable install)
+-e ../../packages/timemachine-common
+
+# FastAPI and web server dependencies
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+
+# HTTP client for CLI executor communication
+aiohttp==3.9.1
+
+# Firebase and Google Cloud (API server specific)
+firebase-admin>=6.2.0
+google-cloud-firestore>=2.21.0
+
+# Redis for caching (API server specific)
+redis>=5.0.1
+
+# Logging
+structlog==23.2.0
+
+# Pydantic settings
+pydantic-settings>=2.0.0

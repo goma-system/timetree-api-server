@@ -70,7 +70,7 @@ Thumbs.db
 firebase-service-account*.json
 *.key
 *.pem
-secrets/
+services/api-server/app/secrets/
 
 # Logs
 *.log

@@ -1,161 +1,191 @@
 # Time Machine Storage API
 
-Kubernetes-based API server for managing Time Machine storage allocations on CephFS with Samba.
+A **clean microservices architecture** for providing Time Machine backup storage on k3s clusters.
 
-## Architecture
+## 🏗️ Architecture
 
 ```
-Client App (Firebase Auth) → Storage API → Redis Queue → CLI Executors → CephFS + Samba
+┌─────────────────┐      HTTP API       ┌─────────────────┐
+│   API Server    │ ──────────────────▶ │  CLI Executor   │
+│   (3 Replicas)  │  POST /allocate     │   (DaemonSet)   │
+│   Unprivileged  │  GET /usage         │   Privileged    │
+│                 │  DELETE /cleanup    │                 │
+└─────────────────┘                     └─────────────────┘
+         │                                        │
+         ▼ Metadata                              ▼ System Operations
+   ┌─────────────┐                         ┌─────────────┐
+   │  Firestore  │                         │   CephFS    │
+   │  (Database) │                         │ (Storage)   │
+   └─────────────┘                         └─────────────┘
 ```
 
-## Components
+### Services
 
-- **Storage API Server**: FastAPI with Firebase Auth integration
-- **CLI Executors**: DaemonSet pods that execute system commands on each node
-- **Redis**: Message queue for task distribution
-- **CephFS**: Distributed storage backend
-- **Samba**: SMB/CIFS server per node
+- **API Server**: Unprivileged FastAPI service handling user requests
+- **CLI Executor**: Privileged service performing system operations  
+- **Shared Modules**: Common code (models, database client, node selector)
 
-## Prerequisites
+## 🚀 Quick Start
 
-1. k3s cluster
-2. CephFS cluster and mount
-3. Firebase project with service account
-4. Samba servers running on storage nodes
-
-## Quick Start
-
-1. **Configure Firebase**:
-   ```bash
-   # Replace the base64 encoded Firebase key in k3s/secret.yaml
-   base64 -w 0 firebase-service-account.json
-   ```
-
-2. **Configure CephFS**:
-   ```bash
-   # Update k3s/cephfs-volume.yaml with your Ceph cluster details
-   # Update CephFS monitors, path, and auth key
-   ```
-
-3. **Deploy**:
-   ```bash
-   ./deploy.sh
-   ```
-
-## API Endpoints
-
-### POST /api/v1/storage/allocate
-Allocate Time Machine storage for a user.
-
-**Headers:**
-```
-Authorization: Bearer <firebase-id-token>
+### 1. Build Services
+```bash
+cd services
+./build.sh
 ```
 
-**Request:**
-```json
+### 2. Deploy to k3s
+```bash
+kubectl apply -f services/k3s/
+```
+
+### 3. Verify Deployment
+```bash
+kubectl get pods -n timemachine-storage
+```
+
+## 📁 Project Structure
+
+```
+timemachine-storage-api/
+├── services/
+│   ├── api-server/          # Unprivileged FastAPI service
+│   ├── cli-executor/        # Privileged system operations
+│   ├── k3s/                 # Kubernetes manifests
+│   └── build.sh             # Build script
+├── shared/                  # Common modules
+│   ├── models.py           # Pydantic models
+│   ├── firestore_client.py # Database client
+│   └── node_selector.py    # Node assignment logic
+├── scripts/                 # Utility scripts
+└── legacy/                  # Old implementation (for reference)
+```
+
+## 🔐 Security Model
+
+### Privilege Separation
+- **API Server**: `runAsNonRoot: true`, no system access
+- **CLI Executor**: `privileged: true`, only for CephFS/Samba operations
+- **Clear boundaries**: HTTP API prevents privilege escalation
+
+### Authentication
+- Firebase Admin SDK for user authentication
+- JWT token validation on all endpoints
+
+## 🛠️ API Endpoints
+
+### Storage Management
+```bash
+# Allocate storage
+POST /api/v1/storage/allocate
 {
   "quota_gb": 250,
-  "password": "samba-password"
+  "password": "secure_password"
 }
+
+# Get storage info
+GET /api/v1/storage/info
+
+# Get usage statistics  
+GET /api/v1/storage/usage
+
+# Clean up storage
+DELETE /api/v1/storage
 ```
 
-**Response:**
-```json
-{
-  "smb_endpoint": "smb://node1.storage.local/timetree",
-  "username": "firebase-uid",
-  "quota_gb": 250,
-  "created_at": "2024-01-01T00:00:00Z",
-  "task_id": "uuid"
-}
+### Health Checks
+```bash
+# API Server health
+GET /health
+
+# CLI Executor health (per node)
+GET http://node-name:8001/health
 ```
 
-**Error Responses:**
-- `409 Conflict`: Storage already allocated for this user
-- `503 Service Unavailable`: All storage nodes at maximum capacity
-
-### GET /api/v1/storage/usage
-Get current storage usage.
-
-**Response:**
-```json
-{
-  "used_gb": 45.2,
-  "quota_gb": 250,
-  "usage_percent": 18.08,
-  "last_updated": "2024-01-01T00:00:00Z"
-}
-```
-
-### GET /api/v1/storage/info
-Get storage allocation info.
-
-**Response:**
-```json
-{
-  "smb_endpoint": "smb://node1.storage.local/timetree",
-  "username": "firebase-uid",
-  "node_id": "node1",
-  "status": "active"
-}
-```
-
-### DELETE /api/v1/storage/deallocate
-Deallocate and cleanup user storage.
-
-**Response:**
-```json
-{
-  "status": "cleanup_initiated",
-  "task_id": "uuid"
-}
-```
-
-### GET /api/v1/tasks/{task_id}
-Get task execution status.
-
-**Response:**
-```json
-{
-  "task_id": "uuid",
-  "status": "completed",
-  "created_at": "2024-01-01T00:00:00Z",
-  "completed_at": "2024-01-01T00:01:00Z",
-  "error": null
-}
-```
-
-## Configuration
+## ⚙️ Configuration
 
 ### Environment Variables
-
-- `FIREBASE_CREDENTIALS_PATH`: Path to Firebase service account JSON
-- `REDIS_URL`: Redis connection URL
-- `CEPHFS_PATH`: CephFS mount path
-- `STATIC_NODE_CONFIG`: JSON configuration for storage nodes (from ConfigMap)
+- `CEPHFS_PATH`: CephFS mount path (default: `/mnt/cephfs`)
+- `CLI_EXECUTOR_PORT`: CLI executor HTTP port (default: `8001`)
+- `FIREBASE_CREDENTIALS_PATH`: Firebase service account key path
 
 ### Node Configuration
+Update node configuration via ConfigMap:
+```bash
+kubectl edit configmap node-config -n timemachine-storage
+```
 
-Node configuration is managed via k3s ConfigMap (`node-config`):
-
+Example configuration:
 ```json
 {
   "samba-node-1": {
     "hostname": "samba-node1.storage.local",
-    "max_users": 1000,
-    "static_id": "samba-node-1-2024"
+    "max_users": 1000
   },
   "samba-node-2": {
     "hostname": "samba-node2.storage.local", 
-    "max_users": 1500,
-    "static_id": "samba-node-2-2024"
+    "max_users": 1500
   }
 }
 ```
 
-#### Managing Node Configuration
+## 🔧 Development
 
+### API Server (Unprivileged)
+```bash
+cd services/api-server
+pip install -r requirements.txt
+python -m app.main
+```
+
+### CLI Executor (Requires Privileged Access)
+```bash
+cd services/cli-executor  
+pip install -r requirements.txt
+sudo python main.py
+```
+
+## 📊 Monitoring
+
+### Pod Status
+```bash
+kubectl get pods -n timemachine-storage -w
+```
+
+### Logs
+```bash
+# API Server logs
+kubectl logs -f deployment/storage-api -n timemachine-storage
+
+# CLI Executor logs (specific node)
+kubectl logs -f daemonset/cli-executor -n timemachine-storage
+```
+
+### Resource Usage
+```bash
+kubectl top pods -n timemachine-storage
+```
+
+## 🔄 Migration
+
+This project has been migrated from a hybrid architecture to clean microservices. See `MIGRATION.md` for details.
+
+### Key Improvements
+- ✅ **Clean service boundaries** with HTTP communication
+- ✅ **Proper security model** with privilege separation
+- ✅ **Independent scaling** of services
+- ✅ **Simplified deployment** without Redis dependency
+- ✅ **Better traceability** with HTTP request logging
+
+## 📝 Documentation
+
+For detailed information, see:
+- `NEW-ARCHITECTURE.md` - Detailed architecture explanation
+- `MIGRATION.md` - Migration guide from legacy system
+- `ARCHITECTURE.md` - Original security model design
+
+## 🛠️ Utility Scripts
+
+### Node Configuration Management
 ```bash
 # Update node configuration
 ./scripts/update-node-config.sh my-nodes.json
@@ -167,55 +197,13 @@ Node configuration is managed via k3s ConfigMap (`node-config`):
 kubectl rollout restart deployment/storage-api -n timemachine-storage
 ```
 
-## Security
+## 🤝 Contributing
 
-- Firebase ID token authentication
-- Minimal sudo privileges for CLI executors
-- User isolation with Linux users and directory permissions
-- CephFS quotas for storage limits
+1. Follow the security model - keep privileged operations in CLI executor only
+2. Use HTTP communication between services
+3. Add tests for new functionality
+4. Update documentation for changes
 
-## Monitoring
+## 📄 License
 
-- Health endpoint: `GET /health`
-- Node status: `GET /api/v1/admin/nodes`
-- Structured logging with task tracking
-
-## Development
-
-```bash
-# Run API server locally
-cd timemachine-storage-api
-pip install -r requirements.txt
-python -m app.main
-
-# Run CLI executor locally
-cd cli-executor
-pip install -r requirements.txt
-NODE_ID=node1 python worker.py
-```
-
-## Deployment Notes
-
-1. **CephFS Volume**: Update `k3s/cephfs-volume.yaml` with your Ceph cluster configuration
-2. **Firebase Secret**: Replace the base64 encoded Firebase service account key
-3. **Ingress**: Configure the ingress with your domain and TLS certificates
-4. **Node Hostnames**: Update ConfigMap with actual Samba server hostnames
-5. **Sudoers**: The CLI executor requires privileged access for system commands
-
-## Troubleshooting
-
-```bash
-# Check pod status
-kubectl get pods -n timemachine-storage
-
-# View API logs
-kubectl logs -f deployment/storage-api -n timemachine-storage
-
-# View CLI executor logs
-kubectl logs -f daemonset/cli-executor -n timemachine-storage
-
-# Check Redis queue
-kubectl exec -it deployment/redis -n timemachine-storage -- redis-cli
-> LLEN tasks:node1
-> LRANGE tasks:node1 0 -1
-```
+[Add your license information here]

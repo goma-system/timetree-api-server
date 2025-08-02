@@ -1,0 +1,114 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storage-api
+  namespace: timemachine-storage
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: storage-api
+  template:
+    metadata:
+      labels:
+        app: storage-api
+    spec:
+      containers:
+      - name: storage-api
+        image: timemachine-api-server:latest
+        ports:
+        - containerPort: 8000
+        env:
+        - name: PORT
+          value: "8000"
+        - name: CLI_EXECUTOR_PORT
+          value: "8001"
+        - name: FIREBASE_CREDENTIALS_PATH
+          value: "/app/secrets/firebase-key.json"
+        envFrom:
+        - configMapRef:
+            name: timemachine-config
+        - configMapRef:
+            name: node-config
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "1000m"
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: firebase-credentials
+          mountPath: /app/secrets
+          readOnly: true
+        - name: shared-module
+          mountPath: /app/shared
+          readOnly: true
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: firebase-credentials
+        secret:
+          secretName: firebase-credentials
+      - name: shared-module
+        configMap:
+          name: shared-code
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: storage-api
+  namespace: timemachine-storage
+spec:
+  selector:
+    app: storage-api
+  ports:
+  - port: 80
+    targetPort: 8000
+    protocol: TCP
+  type: ClusterIP
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: storage-api-ingress
+  namespace: timemachine-storage
+  annotations:
+    traefik.ingress.kubernetes.io/rewrite-target: /
+    traefik.ingress.kubernetes.io/redirect-entry-point: https
+spec:
+  tls:
+  - hosts:
+    - storage-api.your-domain.com
+    secretName: storage-api-tls
+  rules:
+  - host: storage-api.your-domain.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: storage-api
+            port:
+              number: 80

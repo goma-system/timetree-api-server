@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "timemachine-common"
+version = "1.0.0"
+description = "Common models for Time Machine Storage API"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.5.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["timemachine_common*"]
+
+[tool.setuptools.package-dir]
+"" = "."
